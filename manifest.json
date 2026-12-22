@@ -1,5 +1,6 @@
 {
   "version": "0.1.0",
+  "authors": [{ "name": "Miaoyww", "link": "https://github.com/Miaoyww" }],
   "descriptor": {
     "source": "subsonic",
     "displayName": "Subsonic",
