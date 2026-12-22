@@ -1,0 +1,53 @@
+{
+  "version": "0.1.0",
+  "descriptor": {
+    "source": "subsonic",
+    "displayName": "Subsonic",
+    "description": "连接 Subsonic、Navidrome、OpenSubsonic、Airsonic、Gonic 等兼容音乐服务器。",
+    "contractVersion": 2,
+    "platforms": ["subsonic"],
+    "loginMethods": [],
+    "capabilities": [
+      "search",
+      "browse",
+      "account",
+      "userLibrary",
+      "favorites",
+      "favoritesRead"
+    ],
+    "shareLinkTemplates": {}
+  },
+  "connectionMethods": [{ "id": "password", "label": "账号密码" }],
+  "settings": {
+    "version": 1,
+    "fields": [
+      {
+        "key": "max-bitrate",
+        "title": "播放码率",
+        "description": "原始文件直接播放；选择码率后由服务器转码为 MP3。",
+        "schema": {
+          "type": "string",
+          "enum": ["0", "320", "256", "192", "128", "96"]
+        },
+        "default": "0",
+        "apply": "live",
+        "editor": {
+          "kind": "select",
+          "options": [
+            { "label": "原始文件", "value": "0" },
+            { "label": "320 kbps", "value": "320" },
+            { "label": "256 kbps", "value": "256" },
+            { "label": "192 kbps", "value": "192" },
+            { "label": "128 kbps", "value": "128" },
+            { "label": "96 kbps", "value": "96" }
+          ]
+        }
+      }
+    ]
+  },
+  "permissions": {
+    "system": true,
+    "state": false,
+    "credentials": true
+  }
+}
