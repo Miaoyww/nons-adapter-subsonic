@@ -61,6 +61,7 @@ pub fn business(host: &impl Host, request: &Value, _: PlaybackSettings) -> Resul
         "trackInformation" => track_information(host, request),
         "librarySummary" => library_summary(host),
         "libraryCollections" => library_collections(host, request),
+        "libraryTracks" => library_tracks(host, request),
         "history" => Ok(tracks_page(Vec::new(), None, Some(0))),
         "favorites" => Ok(json!({
             "type":"favorites",
@@ -69,6 +70,7 @@ pub fn business(host: &impl Host, request: &Value, _: PlaybackSettings) -> Resul
             }).filter(|value| !value.is_null()).collect::<Vec<_>>()
         })),
         "favoritesPage" => favorites_page(host, request),
+        "favoritesTracks" => favorites_tracks(host, request),
         "setFavorite" => set_favorite(host, request),
         _ => Err(Error::new("unsupported", "business.operation")),
     }
@@ -379,6 +381,32 @@ fn library_summary(host: &impl Host) -> Result<Value> {
     }))
 }
 
+fn library_tracks(host: &impl Host, request: &Value) -> Result<Value> {
+    let (offset, limit) = page_request(&request["page"])?;
+    let credentials = Credentials::load(host)?;
+    let zero = "0".to_owned();
+    let response = Client::new(host, &credentials).get(
+        "search3",
+        &[
+            ("query", String::new()),
+            ("songCount", limit.to_string()),
+            ("songOffset", offset.to_string()),
+            ("albumCount", zero.clone()),
+            ("artistCount", zero),
+        ],
+    )?;
+    let result = response
+        .get("searchResult3")
+        .ok_or_else(|| Error::new("invalidData", "library.response"))?;
+    let songs = array(result, "song");
+    let items = parse_songs(songs)?;
+    Ok(tracks_page(
+        items,
+        page_cursor(offset, limit, songs.len()),
+        None,
+    ))
+}
+
 fn library_collections(host: &impl Host, request: &Value) -> Result<Value> {
     let kind = request["kind"]
         .as_str()
@@ -417,11 +445,11 @@ fn library_collections(host: &impl Host, request: &Value) -> Result<Value> {
         }
         "playlist" => {
             let mut playlists = list_playlists(host, &credentials)?;
-            if filter == "mine" {
+            if matches!(filter, "mine" | "created") {
                 playlists.retain(|playlist| {
                     playlist["owner"].as_str() == Some(credentials.username.as_str())
                 });
-            } else if filter == "liked" {
+            } else if matches!(filter, "liked" | "collected") {
                 playlists.clear();
             }
             Ok(entities_page(
@@ -448,6 +476,12 @@ fn favorites_page(host: &impl Host, request: &Value) -> Result<Value> {
         .collect::<Vec<_>>();
     let cursor = page_cursor(offset, limit, refs.len());
     Ok(json!({"type":"favoritesPage","data":{"items":items,"nextCursor":cursor}}))
+}
+
+fn favorites_tracks(host: &impl Host, request: &Value) -> Result<Value> {
+    let (offset, limit) = page_request(&request["page"])?;
+    let songs = favorite_tracks(host)?;
+    local_tracks_page(&songs, offset, limit)
 }
 
 fn set_favorite(host: &impl Host, request: &Value) -> Result<Value> {
@@ -887,5 +921,57 @@ mod tests {
                 &nons_music_adapter_sdk::identity::SourceId::try_from(SOURCE.to_owned()).unwrap(),
             )
             .unwrap();
+    }
+
+    #[test]
+    fn media_library_tracks_and_favorites_are_paged_with_metadata() {
+        let credentials = Credentials::new("http://nas.local:4533", "listener", "secret").unwrap();
+        let host = MockHost::new()
+            .respond(
+                "search3",
+                json!({"subsonic-response":{"status":"ok","version":"1.16.1","searchResult3":{
+                    "song":[
+                        {"id":"s1","title":"Song 1","artist":"Artist","album":"Album","albumId":"a1","duration":180},
+                        {"id":"s2","title":"Song 2","artist":"Artist","album":"Album","albumId":"a1","duration":200}
+                    ]
+                }}}),
+            )
+            .respond(
+                "getStarred2",
+                json!({"subsonic-response":{"status":"ok","version":"1.16.1","starred2":{
+                    "song":[{"id":"s2","title":"Song 2","artist":"Artist","duration":200}]
+                }}}),
+            );
+        *host.credential.borrow_mut() = credentials.encode().unwrap();
+
+        let library_request = json!({"operation":"libraryTracks","page":{"cursor":null,"limit":2}});
+        let tracks = business(&host, &library_request, PlaybackSettings::default()).unwrap();
+        assert_eq!(tracks["type"], "tracks");
+        assert_eq!(tracks["data"]["items"][0]["reference"]["id"], "s1");
+        assert_eq!(tracks["data"]["items"][0]["title"], "Song 1");
+        assert_eq!(tracks["data"]["nextCursor"], "o:2");
+
+        let next_request = json!({"operation":"libraryTracks","page":{"cursor":"o:2","limit":2}});
+        let next = business(&host, &next_request, PlaybackSettings::default()).unwrap();
+        assert_eq!(next["data"]["items"][0]["reference"]["id"], "s1");
+
+        let favorites_request =
+            json!({"operation":"favoritesTracks","page":{"cursor":null,"limit":100}});
+        let favorites = business(&host, &favorites_request, PlaybackSettings::default()).unwrap();
+        assert_eq!(favorites["type"], "tracks");
+        assert_eq!(favorites["data"]["items"][0]["reference"]["id"], "s2");
+        assert_eq!(favorites["data"]["items"][0]["title"], "Song 2");
+        assert_eq!(favorites["data"]["total"], 1);
+
+        assert!(host
+            .urls
+            .borrow()
+            .iter()
+            .any(|url| url.contains("search3") && url.contains("query=&")));
+        assert!(host
+            .urls
+            .borrow()
+            .iter()
+            .any(|url| url.contains("songOffset=2")));
     }
 }
