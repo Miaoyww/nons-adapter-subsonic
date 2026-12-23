@@ -1,12 +1,12 @@
 {
-  "version": "0.2.0",
+  "version": "0.3.0",
   "authors": [{ "name": "Miaoyww" }],
   "repository": "https://github.com/Miaoyww/nsa-subsonic",
   "descriptor": {
     "source": "subsonic",
     "displayName": "Subsonic",
     "description": "连接 Subsonic、Navidrome、OpenSubsonic、Airsonic、Gonic 等兼容音乐服务器。",
-    "contractVersion": 2,
+    "contractVersion": 3,
     "platforms": ["subsonic"],
     "loginMethods": [],
     "capabilities": [

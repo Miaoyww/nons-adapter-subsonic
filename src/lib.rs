@@ -132,6 +132,7 @@ impl Adapter {
             "music.connection" => connection::call(host, request),
             "music.account" => connection::account(host, request),
             "music.read-track" => catalog::read_track(host, request),
+            "music.resolve-cover" => catalog::resolve_cover(host, request),
             "music.business" => {
                 catalog::business(host, request, PlaybackSettings::from_input(&input))
             }

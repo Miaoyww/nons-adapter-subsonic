@@ -427,7 +427,7 @@ dependencies = [
 
 [[package]]
 name = "nons-adapter-subsonic"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "md-5",
  "nons-music-adapter-sdk",

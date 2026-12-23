@@ -80,6 +80,27 @@ impl<'a, H: Host> Client<'a, H> {
     }
 
     pub fn get(&self, endpoint: &str, params: &[(&str, String)]) -> Result<Value> {
+        let url = self.signed_url(endpoint, params, true)?;
+        let response = self
+            .host
+            .http(
+                "GET",
+                &url,
+                Vec::new(),
+                Vec::new(),
+                true,
+                REQUEST_TIMEOUT_MS,
+            )
+            .map_err(|error| error.with_class("network"))?;
+        decode_response(response)
+    }
+
+    pub fn signed_url(
+        &self,
+        endpoint: &str,
+        params: &[(&str, String)],
+        json_format: bool,
+    ) -> Result<String> {
         let salt = hex(&self
             .host
             .random(6)
@@ -94,19 +115,9 @@ impl<'a, H: Host> Client<'a, H> {
             &token,
             &salt,
             params,
+            json_format,
         )?;
-        let response = self
-            .host
-            .http(
-                "GET",
-                &url,
-                Vec::new(),
-                Vec::new(),
-                true,
-                REQUEST_TIMEOUT_MS,
-            )
-            .map_err(|error| error.with_class("network"))?;
-        decode_response(response)
+        Ok(url)
     }
 
     pub fn stream_url(&self, track_id: &str, max_bitrate: u16) -> Result<String> {
@@ -130,6 +141,7 @@ impl<'a, H: Host> Client<'a, H> {
                 ("maxBitRate", max_bitrate.to_string()),
                 ("estimateContentLength", "true".into()),
             ],
+            true,
         )
     }
 }
@@ -168,6 +180,7 @@ fn endpoint_url(
     token: &str,
     salt: &str,
     params: &[(&str, String)],
+    json_format: bool,
 ) -> Result<String> {
     let mut url = Url::parse(base_url).map_err(|_| Error::new("invalidData", "server-url"))?;
     let base = url.path().trim_end_matches('/');
@@ -183,7 +196,9 @@ fn endpoint_url(
         query.append_pair("s", salt);
         query.append_pair("v", API_VERSION);
         query.append_pair("c", CLIENT_NAME);
-        query.append_pair("f", "json");
+        if json_format {
+            query.append_pair("f", "json");
+        }
         for (key, value) in params {
             query.append_pair(key, value);
         }

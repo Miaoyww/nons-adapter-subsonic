@@ -19,6 +19,29 @@ pub fn read_track(host: &impl Host, request: &Value) -> Result<Value> {
     track_from_song(song, Some(&id))
 }
 
+pub fn resolve_cover(host: &impl Host, request: &Value) -> Result<Value> {
+    let reference = request["reference"]
+        .as_str()
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && value.len() <= 2048)
+        .ok_or_else(|| Error::new("invalidData", "cover.reference"))?;
+    let size = match request["size"].as_str().unwrap_or("original") {
+        "small" => Some("128"),
+        "normal" => Some("256"),
+        "large" => Some("512"),
+        "exlarge" => Some("1024"),
+        "original" => None,
+        _ => return Err(Error::new("invalidData", "cover.size")),
+    };
+    let credentials = Credentials::load(host)?;
+    let mut params = vec![("id", reference.to_owned())];
+    if let Some(size) = size {
+        params.push(("size", size.to_owned()));
+    }
+    let url = Client::new(host, &credentials).signed_url("getCoverArt", &params, false)?;
+    Ok(json!({"url": url, "headers": []}))
+}
+
 pub fn resolve_playback(
     host: &impl Host,
     request: &Value,
@@ -593,7 +616,7 @@ fn track_from_song(song: &Value, expected_id: Option<&str>) -> Result<Value> {
         "album":album,
         "albumReference":album_reference(song),
         "durationMs":song.get("duration").and_then(Value::as_u64).unwrap_or(0).saturating_mul(1000),
-        "cover":empty_cover(),
+        "cover":cover_from(song),
         "associations":[],
         "lyricIdentifiers":[]
     }))
@@ -671,7 +694,7 @@ fn album_entity(album: &Value) -> Value {
     json!({
         "reference":album_ref(id),
         "name":name,
-        "cover":empty_cover(),
+        "cover":cover_from(album),
         "subtitle":artist,
         "trackCount":album.get("songCount").and_then(Value::as_u64).unwrap_or(0),
         "creator":null,
@@ -697,7 +720,7 @@ fn artist_entity(artist: &Value) -> Value {
     json!({
         "reference":artist_reference(id),
         "name":name,
-        "cover":empty_cover(),
+        "cover":cover_from(artist),
         "subtitle":format!("{album_count} 张专辑"),
         "trackCount":0,
         "creator":null,
@@ -719,7 +742,7 @@ fn playlist_entity(playlist: &Value) -> Value {
     json!({
         "reference":playlist_ref(id),
         "name":name,
-        "cover":empty_cover(),
+        "cover":cover_from(playlist),
         "subtitle":playlist.get("owner").and_then(Value::as_str).unwrap_or_default(),
         "trackCount":playlist.get("songCount").and_then(Value::as_u64).unwrap_or(0),
         "creator":null,
@@ -732,6 +755,13 @@ fn playlist_entity(playlist: &Value) -> Value {
 
 fn empty_cover() -> Value {
     json!({"original":"","small":"","normal":"","large":"","exlarge":""})
+}
+
+fn cover_from(value: &Value) -> Value {
+    match id_text(&value["coverArt"]) {
+        Some(id) => json!({"reference":id}),
+        None => empty_cover(),
+    }
 }
 
 fn album_ref(id: String) -> Value {
@@ -841,6 +871,7 @@ mod tests {
             "artistId":"artist-1",
             "album":"示例专辑",
             "albumId":"album-1",
+            "coverArt":"al-1",
             "duration":245,
             "track":2,
             "discNumber":1
@@ -855,6 +886,7 @@ mod tests {
         assert_eq!(track["title"], "夜航");
         assert_eq!(track["durationMs"], 245000);
         assert_eq!(track["albumReference"]["id"], "album-1");
+        assert_eq!(track["cover"]["reference"], "al-1");
         let typed: nons_music_adapter_sdk::identity::MusicTrack =
             serde_json::from_value(track).unwrap();
         typed.validate(&typed.reference).unwrap();
@@ -874,6 +906,16 @@ mod tests {
             query.get("maxBitRate").map(|value| value.as_ref()),
             Some("0")
         );
+        let cover = resolve_cover(&host, &json!({"reference":"al-1","size":"large"})).unwrap();
+        let cover_url = url::Url::parse(cover["url"].as_str().unwrap()).unwrap();
+        assert_eq!(cover_url.path(), "/rest/getCoverArt");
+        let query = cover_url
+            .query_pairs()
+            .collect::<std::collections::HashMap<_, _>>();
+        assert_eq!(query.get("id").map(|value| value.as_ref()), Some("al-1"));
+        assert_eq!(query.get("size").map(|value| value.as_ref()), Some("512"));
+        assert!(!query.contains_key("f"));
+        assert_eq!(cover["headers"], json!([]));
     }
 
     #[test]
@@ -884,14 +926,14 @@ mod tests {
                 "search3",
                 json!({"subsonic-response":{"status":"ok","version":"1.16.1","searchResult3":{
                     "song":[{"id":"s1","title":"Song","artist":"Artist","duration":180}],
-                    "album":[{"id":"a1","name":"Album","artist":"Artist","songCount":1}],
+                    "album":[{"id":"a1","name":"Album","artist":"Artist","songCount":1,"coverArt":"co-1"}],
                     "artist":[{"id":"r1","name":"Artist","albumCount":1}]
                 }}}),
             )
             .respond(
                 "getAlbumList2",
                 json!({"subsonic-response":{"status":"ok","version":"1.16.1","albumList2":{
-                    "album":[{"id":"a1","name":"Album","artist":"Artist","songCount":1}]
+                    "album":[{"id":"a1","name":"Album","artist":"Artist","songCount":1,"coverArt":"co-1"}]
                 }}}),
             );
         *host.credential.borrow_mut() = credentials.encode().unwrap();
@@ -911,7 +953,7 @@ mod tests {
         let album_request = json!({"operation":"libraryCollections","kind":"album","filter":"all","page":{"cursor":null,"limit":30}});
         let albums = business(&host, &album_request, PlaybackSettings::default()).unwrap();
         assert_eq!(albums["data"]["items"][0]["reference"]["id"], "a1");
-        assert_eq!(albums["data"]["items"][0]["cover"]["original"], "");
+        assert_eq!(albums["data"]["items"][0]["cover"]["reference"], "co-1");
         let typed =
             serde_json::from_value::<nons_music_adapter_sdk::business::BusinessResponse>(albums)
                 .unwrap();
