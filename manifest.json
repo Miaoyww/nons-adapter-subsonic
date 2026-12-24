@@ -1,7 +1,7 @@
 {
   "version": "0.3.0",
   "authors": [{ "name": "Miaoyww" }],
-  "repository": "https://github.com/Miaoyww/nsa-subsonic",
+  "repository": "https://github.com/Miaoyww/nons-adapter-subsonic",
   "descriptor": {
     "source": "subsonic",
     "displayName": "Subsonic",
