@@ -121,6 +121,9 @@ impl Adapter {
                 .map_err(|_| Error::new("invalidData", "descriptor.json"))?;
             return Ok(manifest["descriptor"].clone());
         }
+        if method == "runtime:event" {
+            return Ok(Value::Null);
+        }
         let input: Value = serde_json::from_str(args)
             .map_err(|_| Error::new("invalidData", "transport.args-json"))?;
         if input["session"]["source"] != SOURCE {
@@ -214,5 +217,14 @@ pub(crate) mod tests {
             serde_json::from_value(manifest["descriptor"].clone()).unwrap();
         descriptor.validate().unwrap();
         assert_eq!(descriptor.source.as_str(), SOURCE);
+    }
+
+    #[test]
+    fn runtime_event_tick_is_accepted_without_session_envelope() {
+        let host = MockHost::new();
+        let reply: Value =
+            serde_json::from_str(&Adapter.call(&host, "runtime:event", r#"{"kind":"tick"}"#))
+                .unwrap();
+        assert_eq!(reply["status"], "ok");
     }
 }
