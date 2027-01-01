@@ -308,8 +308,10 @@ fn entity_tracks(host: &impl Host, request: &Value, entity: &Value) -> Result<Va
             let playlist = response
                 .get("playlist")
                 .ok_or_else(|| Error::new("invalidData", "playlist.response"))?;
-            let songs = parse_songs(array(playlist, "entry"))?;
-            local_tracks_page(&songs, offset, limit)
+            // local_tracks_page performs the single raw-song → track conversion,
+            // so hand it the raw entries; pre-converting here would run the
+            // mapping twice and fail on the missing song.id field.
+            local_tracks_page(array(playlist, "entry"), offset, limit)
         }
         "artist" => {
             let response = Client::new(host, &credentials).get("getArtist", &[("id", id)])?;
@@ -565,7 +567,9 @@ fn album_songs(host: &impl Host, credentials: &Credentials, album_id: &str) -> R
     let album = response
         .get("album")
         .ok_or_else(|| Error::new("invalidData", "album.response"))?;
-    parse_songs(array(album, "song"))
+    // Raw songs only: callers route them through local_tracks_page, which owns
+    // the single raw-song → track conversion.
+    Ok(array(album, "song").to_vec())
 }
 
 fn parse_songs(songs: &[Value]) -> Result<Vec<Value>> {
@@ -1015,5 +1019,57 @@ mod tests {
             .borrow()
             .iter()
             .any(|url| url.contains("songOffset=2")));
+    }
+
+    // Regression: entity_tracks must hand RAW songs to local_tracks_page, which
+    // owns the single raw-song → track conversion. Pre-converting (the previous
+    // behaviour) ran the mapping twice and failed with invalidData ("song.id")
+    // because converted tracks carry reference.id instead of a bare song.id.
+    #[test]
+    fn entity_tracks_convert_raw_songs_exactly_once() {
+        let credentials = Credentials::new("http://nas.local:4533", "listener", "secret").unwrap();
+        let host = MockHost::new()
+            .respond(
+                "getPlaylist",
+                json!({"subsonic-response":{"status":"ok","version":"1.16.1","playlist":{
+                    "id":"p1","name":"歌单","owner":"listener","public":true,"songCount":2,
+                    "entry":[
+                        {"id":"s1","title":"歌一","artist":"歌手","album":"专辑","albumId":"a1","coverArt":"a1","duration":180},
+                        {"id":"s2","title":"歌二","artist":"歌手","album":"专辑","albumId":"a1","coverArt":"a1","duration":200}
+                    ]
+                }}}),
+            )
+            .respond(
+                "getAlbum",
+                json!({"subsonic-response":{"status":"ok","version":"1.16.1","album":{
+                    "id":"a1","name":"专辑","songCount":1,
+                    "song":[{"id":"s1","title":"歌一","artist":"歌手","duration":180}]
+                }}}),
+            )
+            .respond(
+                "getArtist",
+                json!({"subsonic-response":{"status":"ok","version":"1.16.1","artist":{
+                    "id":"r1","name":"歌手","albumCount":1,
+                    "album":[{"id":"a1","name":"专辑","songCount":1}]
+                }}}),
+            );
+        *host.credential.borrow_mut() = credentials.encode().unwrap();
+        for (kind, id, expected) in [("playlist", "p1", 2usize), ("album", "a1", 1), ("artist", "r1", 1)] {
+            let request = json!({
+                "operation":"tracks",
+                "entity":{"source":SOURCE,"kind":kind,"id":id},
+                "page":{"cursor":null,"limit":100}
+            });
+            let result = business(&host, &request, PlaybackSettings::default())
+                .unwrap_or_else(|error| panic!("{kind} tracks must parse: {error:?}"));
+            let typed = serde_json::from_value::<nons_music_adapter_sdk::business::BusinessResponse>(
+                result,
+            )
+            .unwrap_or_else(|error| panic!("{kind} response must match the SDK contract: {error}"));
+            let nons_music_adapter_sdk::business::BusinessResponse::Tracks(page) = typed else {
+                panic!("expected tracks response for {kind}");
+            };
+            assert_eq!(page.page.items.len(), expected, "{kind} entries must convert once");
+        }
     }
 }
